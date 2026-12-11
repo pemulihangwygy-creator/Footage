@@ -1,0 +1,106 @@
+name: Sync Instagram footage
+
+# JEMBATAN AKSES: runner GitHub punya akses jaringan ke Graph API, sedangkan
+# sandbox agent tidak. Workflow ini mengambil data resmi lalu menaruh
+# katalog (dan opsional media) di branch ini supaya agent bisa membacanya
+# lewat `git pull`. Tidak ada scraping / bypass login.
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Jumlah postingan terbaru yang diambil"
+        required: false
+        default: "25"
+        type: string
+      include_media:
+        description: "Commit file media ke repositori (dibatasi ukurannya)"
+        required: false
+        default: true
+        type: boolean
+      max_file_mb:
+        description: "Batas ukuran per file (MB)"
+        required: false
+        default: "20"
+        type: string
+      max_total_mb:
+        description: "Batas total unduhan per run (MB)"
+        required: false
+        default: "80"
+        type: string
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: instagram-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    # Jadwal otomatis hanya di branch default; manual bisa di branch mana pun.
+    if: github.event_name == 'workflow_dispatch' || github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Pastikan token tersedia
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+        run: |
+          if [ -z "$IG_ACCESS_TOKEN" ]; then
+            echo "::error::Secret IG_ACCESS_TOKEN belum disetel. Buka Settings > Secrets and variables > Actions di repo ini."
+            exit 1
+          fi
+
+      - name: Jalankan tes lokal (tanpa kredensial)
+        run: python -m unittest discover -s tests -v
+
+      - name: Ambil metadata dan media
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          LIMIT: ${{ inputs.limit || '25' }}
+          MAX_FILE_MB: ${{ inputs.max_file_mb || '20' }}
+          MAX_TOTAL_MB: ${{ inputs.max_total_mb || '80' }}
+        run: |
+          python scripts/instagram_sync.py \
+            --limit "$LIMIT" \
+            --max-file-mb "$MAX_FILE_MB" \
+            --max-total-mb "$MAX_TOTAL_MB" \
+            --out-dir footage \
+            --catalog catalog/instagram.json
+
+      - name: Simpan hasil ke branch
+        env:
+          INCLUDE_MEDIA: ${{ inputs.include_media }}
+        run: |
+          git config user.name "footage-sync[bot]"
+          git config user.email "footage-sync[bot]@users.noreply.github.com"
+          git add catalog/instagram.json
+          if [ "$INCLUDE_MEDIA" = "true" ] && [ -d footage ]; then
+            git add -f footage
+          fi
+          if git diff --cached --quiet; then
+            echo "Tidak ada perubahan untuk di-commit."
+          else
+            git commit -m "chore(footage): sinkronisasi Instagram $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - name: Arsipkan media sebagai artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: instagram-footage-${{ github.run_number }}
+          path: footage/
+          if-no-files-found: ignore
+          retention-days: 14

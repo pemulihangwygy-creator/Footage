@@ -1,0 +1,18 @@
+# Kredensial: JANGAN pernah di-commit atau dikirim lewat chat
+.env
+.env.*
+!.env.example
+*.token
+*_token.txt
+
+# File media hasil unduhan (di-commit hanya oleh workflow, dengan batas ukuran)
+footage/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# OS
+.DS_Store
+Thumbs.db
