@@ -48,6 +48,7 @@ Saya tidak memanggil Graph API langsung; saya membaca hasil sinkronisasi yang su
 | `scripts/instagram_sync.py` | Ambil daftar media via Graph API, unduh file, tulis katalog JSON. Standar library Python saja, tanpa `pip install`. |
 | `scripts/refresh_token.py` | Perpanjang token jangka panjang (~60 hari), opsional langsung update GitHub secret. |
 | `scripts/trigger_sync.py` | Picu sync dari sandbox: ubah penanda di `scripts/`, commit, push; `--check` melihat run terakhir. |
+| `scripts/ingest_export.py` | Jalur **tanpa token**: olah ZIP *Download your information* jadi `footage/` + katalog, lengkap dengan caption & timestamp. |
 | `.github/workflows/instagram-sync.yml` | Runner penghubung: push di branch ini + tombol manual + jadwal harian (setelah merge), commit hasil, unggah artifact. |
 | `tests/test_instagram_sync.py` | Tes dengan server Graph API palsu, tanpa kredensial. |
 | `catalog/instagram.json` | Katalog metadata (dibuat saat sync pertama; tidak berisi token / `media_url`). |
@@ -83,12 +84,25 @@ IG_ACCESS_TOKEN=... python scripts/instagram_sync.py --limit 25
 
 Opsi penting: `--metadata-only`, `--thumbnails-only` (video cukup thumbnail), `--max-file-mb`, `--max-total-mb`, `--out-dir`, `--catalog`.
 
-## Jalur alternatif tanpa token (paling cepat)
+## Jalur alternatif tanpa token (paling cepat, bisa dipakai detik ini)
 
-Kalau Anda tidak mau mengurus app Meta, dua ini langsung bisa saya pakai sekarang:
+Kalau Anda tidak mau mengurus app Meta:
 
-- **Ekspor data Instagram**: Settings → Accounts Center → *Your information and permissions* → *Download your information* → unggah ZIP-nya ke **Google Drive** (sudah terhubung di percakapan ini) atau lampirkan langsung ke workspace. Saya bisa membaca/ekstrak dan menyusunnya jadi katalog + footage.
+- **Ekspor data resmi Instagram**: Settings → Accounts Center → *Your information and permissions* → *Download your information* → pilih format **JSON** → unggah ZIP-nya ke **Google Drive** (sudah terhubung) atau lampirkan ke workspace. Lalu:
+  ```bash
+  python scripts/ingest_export.py --zip export.zip --dry-run   # lihat isinya dulu
+  python scripts/ingest_export.py --zip export.zip              # -> footage/ + catalog/instagram-export.json
+  ```
+  Skrip mengekstrak foto/video, menghitung SHA-256, mencocokkan caption/timestamp dari JSON ekspor, dan aman dijalankan ulang (file yang sudah ada tidak diproses ulang).
+- **File yang sudah ada di Drive**: saya bisa membaca daftar dan metadata video di Drive Anda, lalu mengolah file yang Anda tunjuk.
 - **Upload langsung**: taruh file video/foto di workspace atau repo ini, lalu sebut namanya.
+
+## Status teruji (11 Desember 2026)
+
+- `python -m unittest discover -s tests -v` → **10 tes lulus** (server Graph API palsu + ZIP ekspor sintetis), tanpa kredensial.
+- Push ke branch ini memicu run `Sync Instagram footage` → **success**; tes jalan di runner, sinkronisasi dilewati dengan notice karena `IG_ACCESS_TOKEN` belum ada.
+- `gh workflow list` masih kosong dan dispatch by filename menghasilkan 404 — sesuai aturan GitHub tentang branch default, bukan kesalahan konfigurasi.
+- **Belum bisa diuji**: pemanggilan Graph API sungguhan, karena memerlukan token yang hanya Anda yang bisa membuatnya. Semua jalur kode sudah diuji dengan respons tiruan.
 
 ## Batasan & keamanan
 
