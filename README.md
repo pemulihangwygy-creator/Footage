@@ -39,13 +39,16 @@ IG_ACCESS_TOKEN ──► GitHub Actions secret   ← token TIDAK pernah lewat c
 
 Saya tidak memanggil Graph API langsung; saya membaca hasil sinkronisasi yang sudah berada di repo. Secara praktis itu berarti saya bisa mengakses metadata dan file media Anda sendiri, dan mengerjakannya (edit, katalog, slides, dll.).
 
+> **Temuan penting saat implementasi:** GitHub hanya mendaftarkan `workflow_dispatch` / `schedule` dari **branch default** (`gh workflow list` → `total_count: 0`, dispatch by filename → 404). Karena sesi ini bekerja di branch `arena/8e6bf9b6-footage` dan saya tidak boleh push ke branch lain, workflow ini memakai pemicu **`push` pada branch ini** dengan filter `paths: scripts/**`. Commit balasan bot hanya menyentuh `catalog/` dan `footage/`, jadi tidak memicu dirinya berulang. Setelah PR dari branch ini di-merge ke `main`, tombol manual dan jadwal harian juga aktif.
+
 ### Isi repo
 
 | File | Fungsi |
 | --- | --- |
 | `scripts/instagram_sync.py` | Ambil daftar media via Graph API, unduh file, tulis katalog JSON. Standar library Python saja, tanpa `pip install`. |
 | `scripts/refresh_token.py` | Perpanjang token jangka panjang (~60 hari), opsional langsung update GitHub secret. |
-| `.github/workflows/instagram-sync.yml` | Runner penghubung: jadwal harian + tombol manual, commit hasil, unggah artifact. |
+| `scripts/trigger_sync.py` | Picu sync dari sandbox: ubah penanda di `scripts/`, commit, push; `--check` melihat run terakhir. |
+| `.github/workflows/instagram-sync.yml` | Runner penghubung: push di branch ini + tombol manual + jadwal harian (setelah merge), commit hasil, unggah artifact. |
 | `tests/test_instagram_sync.py` | Tes dengan server Graph API palsu, tanpa kredensial. |
 | `catalog/instagram.json` | Katalog metadata (dibuat saat sync pertama; tidak berisi token / `media_url`). |
 | `footage/` | File media hasil unduhan (di-ignore Git, di-commit oleh workflow bila diizinkan). |
@@ -54,13 +57,16 @@ Saya tidak memanggil Graph API langsung; saya membaca hasil sinkronisasi yang su
 
 1. **Siapkan akses resmi.** Ubah akun Instagram menjadi *Professional* (Creator/Business), buat app di Meta for Developers dengan produk **Instagram API with Instagram Login**, lalu jalankan alur OAuth untuk mendapatkan *long-lived access token* dengan scope `instagram_business_basic`. Dokumentasi: <https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login>. Catatan: API ini hanya untuk akun profesional yang **memberi otorisasi ke app Anda** — bukan untuk membaca akun sembarangan. Bila Anda memakai varian *Instagram API with Facebook Login*, set juga `IG_API_BASE=https://graph.facebook.com` dan secret `IG_USER_ID` berisi ID akun Instagram profesional Anda.
 2. **Simpan token sebagai secret**, bukan di chat: buka repo → **Settings → Secrets and variables → Actions → New repository secret**, nama `IG_ACCESS_TOKEN`. (Atau dari komputer Anda: `python scripts/refresh_token.py | gh secret set IG_ACCESS_TOKEN`.)
-3. **Jalankan sync.** Dari komputer Anda:
+3. **Jalankan sync.** Cukup beri tahu saya setelah secret terpasang. Dari sandbox saya jalankan:
    ```bash
-   gh workflow run instagram-sync.yml --ref arena/8e6bf9b6-footage \
-     -f limit=25 -f include_media=true -f max_file_mb=20 -f max_total_mb=80
-   gh run watch
+   python scripts/trigger_sync.py          # push penanda -> workflow jalan
+   python scripts/trigger_sync.py --check # lihat status run
+   git pull                               # tarik catalog/instagram.json + footage/
    ```
-   Atau cukup beri tahu saya setelah secret terpasang — saya bisa memicu workflow lewat `gh` dari sandbox, lalu `git pull` dan langsung mengolah `catalog/instagram.json` serta file di `footage/`.
+   Dari komputer Anda juga bisa: `python scripts/trigger_sync.py`, atau edit ringan file di `scripts/` lalu push. Selama secret belum ada, workflow tetap jalan tapi hanya menjalankan tes dan **melewati** sinkronisasi dengan pesan notice (tidak gagal/merah). Setelah branch ini di-merge ke `main`, tersedia pula:
+   ```bash
+   gh workflow run instagram-sync.yml --ref main -f limit=25 -f include_media=true
+   ```
 
 Token long-lived kedaluwarsa ~60 hari; perpanjang dengan:
 ```bash

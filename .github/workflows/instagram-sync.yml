@@ -4,8 +4,21 @@ name: Sync Instagram footage
 # sandbox agent tidak. Workflow ini mengambil data resmi lalu menaruh
 # katalog (dan opsional media) di branch ini supaya agent bisa membacanya
 # lewat `git pull`. Tidak ada scraping / bypass login.
+#
+# Catatan penting: GitHub hanya mendaftarkan workflow_dispatch/schedule dari
+# branch DEFAULT. Karena repo ini bekerja di branch fitur, pemicu `push`
+# dipakai supaya workflow tetap jalan di branch ini. Filter `paths` sengaja
+# tidak mencakup catalog/ dan footage/ agar commit balasan bot tidak memicu
+# dirinya sendiri berulang kali.
 
 on:
+  push:
+    branches:
+      - "arena/8e6bf9b6-footage"
+    paths:
+      - "scripts/**"
+      - "tests/**"
+      - ".github/workflows/instagram-sync.yml"
   workflow_dispatch:
     inputs:
       limit:
@@ -35,13 +48,13 @@ permissions:
   contents: write
 
 concurrency:
-  group: instagram-sync
+  group: instagram-sync-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   sync:
-    # Jadwal otomatis hanya di branch default; manual bisa di branch mana pun.
-    if: github.event_name == 'workflow_dispatch' || github.ref_name == github.event.repository.default_branch
+    # Jadwal otomatis hanya berjalan di branch default.
+    if: github.event_name != 'schedule' || github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,19 +65,28 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Pastikan token tersedia
-        env:
-          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
-        run: |
-          if [ -z "$IG_ACCESS_TOKEN" ]; then
-            echo "::error::Secret IG_ACCESS_TOKEN belum disetel. Buka Settings > Secrets and variables > Actions di repo ini."
-            exit 1
-          fi
-
       - name: Jalankan tes lokal (tanpa kredensial)
         run: python -m unittest discover -s tests -v
 
+      - name: Periksa ketersediaan token
+        id: token_check
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ -z "$IG_ACCESS_TOKEN" ]; then
+            if [ "$EVENT_NAME" != "push" ]; then
+              echo "::error::Secret IG_ACCESS_TOKEN belum disetel. Buka Settings > Secrets and variables > Actions di repo ini."
+              exit 1
+            fi
+            echo "::notice::IG_ACCESS_TOKEN belum disetel; sinkronisasi dilewati. Tes tetap dijalankan."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Ambil metadata dan media
+        if: steps.token_check.outputs.ready == 'true'
         env:
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
@@ -80,8 +102,9 @@ jobs:
             --catalog catalog/instagram.json
 
       - name: Simpan hasil ke branch
+        if: steps.token_check.outputs.ready == 'true'
         env:
-          INCLUDE_MEDIA: ${{ inputs.include_media }}
+          INCLUDE_MEDIA: ${{ github.event_name == 'push' && 'true' || inputs.include_media }}
         run: |
           git config user.name "footage-sync[bot]"
           git config user.email "footage-sync[bot]@users.noreply.github.com"
@@ -97,7 +120,7 @@ jobs:
           fi
 
       - name: Arsipkan media sebagai artifact
-        if: always()
+        if: steps.token_check.outputs.ready == 'true' && always()
         uses: actions/upload-artifact@v4
         with:
           name: instagram-footage-${{ github.run_number }}
